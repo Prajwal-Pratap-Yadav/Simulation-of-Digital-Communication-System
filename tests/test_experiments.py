@@ -81,3 +81,45 @@ def test_cli_generates_real_artifacts(tmp_path):
     manifest = json.loads((tmp_path / "run_manifest.json").read_text())
     assert manifest["environment"]["accelerator"] == "CPU"
     assert manifest["config"]["seed"] == 7
+
+
+@pytest.mark.parametrize(
+    "case,diagnostic",
+    [
+        ("missing", "missing.json"),
+        ("unknown", "unexpected_field"),
+        ("order", "order must be a power of two"),
+        ("nonfinite", "finite Eb/N0"),
+    ],
+)
+def test_cli_rejects_invalid_configs_before_writing_reports(tmp_path, case, diagnostic):
+    config = tmp_path / f"{case}.json"
+    output = tmp_path / "reports"
+    raw = json.loads((ROOT / "configs/smoke.json").read_text())
+    if case == "unknown":
+        raw["unexpected_field"] = True
+    elif case == "order":
+        raw["curves"][0]["order"] = 3
+    elif case == "nonfinite":
+        raw["ebn0_db"] = [float("inf")]
+    if case != "missing":
+        config.write_text(json.dumps(raw))
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "commsim.cli",
+            "--config",
+            str(config),
+            "--output",
+            str(output),
+        ],
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 2
+    assert diagnostic in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not output.exists()
